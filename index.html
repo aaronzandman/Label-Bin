@@ -410,6 +410,7 @@ function resolve(raw){
     for (const k of [id, id.replace(/^0+/, '')]){
       if (SERBYMAT[k]) return {kind: 'serialmat', mat: k, units: SERBYMAT[k]};
       if (TAGS[k]) return {kind: 'part', tag: TAGS[k]};
+      if (SENDBACK[k]) return {kind: 'part', tag: sendBackTag(k)};   // on the send-back list but not in the uploaded inventory
     }
     return null;
   };
@@ -455,8 +456,9 @@ function handle(raw){
   if (!raw.trim()) return;
   if (raw === lastScan && Date.now() - lastAt < 800) return;   // scanner double-send
   lastScan = raw; lastAt = Date.now();
-  if (!Object.keys(TAGS).length && !Object.keys(SERIALS).length){ showMessage('Load the inventory files first', 'Then scan again.'); $('load').hidden = false; return; }
+  const loaded = Object.keys(TAGS).length || Object.keys(SERIALS).length;
   const res = resolve(raw);
+  if (!res.hit && !loaded){ showMessage('Load the inventory files first', 'Then scan again.'); $('load').hidden = false; return; }
   if (!res.hit){
     // Nothing matched an ID or material #: try the descriptions.
     const found = searchDesc(res.code);
@@ -480,6 +482,11 @@ function searchDesc(q){
     if (words.every(w => hay(d, (TAGS[m] || {}).Model, (TAGS[m] || {}).Maker).includes(w))) out.push({kind: 'serialmat', mat: m, units});
   }
   const desc = h => h.kind === 'part' ? h.tag.Description : (h.units[0].d || '');
+  for (const m of Object.keys(SENDBACK)){   // send-back materials that aren't in the uploaded inventory
+    if (TAGS[m] || SERBYMAT[m]) continue;
+    const t = sendBackTag(m);
+    if (words.every(w => hay(t.Description, t.Maker, t.Model).includes(w))) out.push({kind: 'part', tag: t});
+  }
   return out.sort((a, b) => desc(a).localeCompare(desc(b)));
 }
 function render(h){
@@ -494,6 +501,12 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 function zone(b){ return b === 'NO BIN' ? 'bad' : b.startsWith('TOTE') ? 'tote' : /^(C-D[MR]|C-FLOOR)/.test(b) ? 'lock' : 'bin'; }
 const isNum = b => /^\d+$/.test(b);
 const isSendBack = m => !!SENDBACK[m];
+// A stand-in part for a send-back material that isn't in the uploaded inventory.
+function sendBackTag(m){
+  const b = BINMAP[m] || {};
+  return {Tag: m, Bin: b.Bin || '', BinName: '', Where: '', Maker: b.Maker || '', Model: b.Model || '', Group: b.Group || '',
+          Description: SENDBACK[m].Description || 'Material ' + m, OnHand: '', Serialized: false, NotInInventory: true};
+}
 function sendBackBanner(m){
   if (!isSendBack(m)) return '';
   const why = SENDBACK[m].Reason;
@@ -506,7 +519,7 @@ function showSendBack(t, flag){
     <div class="eyebrow">Do not put away</div>
     <div class="bigbin">SEND BACK</div>
     <div class="binname">Return this part${why ? ` · ${esc(why)}` : ''}</div>
-    <div class="part"><div class="desc">${esc(t.Description)}</div><div class="ids">${[`Material ${t.Tag}`, t.OnHand !== '' ? `On hand ${t.OnHand}` : '', t.Bin && t.Bin !== 'NO BIN' ? `Was assigned to bin ${t.Bin}` : ''].filter(Boolean).map(esc).join(' · ')}</div></div>`;
+    <div class="part"><div class="desc">${esc(t.Description)}</div><div class="ids">${[`Material ${t.Tag}`, t.NotInInventory ? 'Not in the uploaded inventory' : (t.OnHand !== '' ? `On hand ${t.OnHand}` : ''), t.Bin && t.Bin !== 'NO BIN' ? `Was assigned to bin ${t.Bin}` : ''].filter(Boolean).map(esc).join(' · ')}</div></div>`;
 }
 function show(t, flag){
   if (isSendBack(t.Tag)) return showSendBack(t, flag);
@@ -621,7 +634,7 @@ function beep(){
 const SCAN_GAP_MS = 150, LABEL_WAIT_MS = 500, COOLDOWN_MS = 1500, COOLDOWN_TAIL_MS = 900;
 let lines = [], flushTimer = null, coolUntil = 0, lastLabel = null;
 const inCooldown = () => Date.now() < coolUntil;
-const isMaterialNo = c => /^\d{6,}$/.test(c) && !!(TAGS[c] || SERBYMAT[c] || TAGS[c.replace(/^0+/, '')] || /^18\d{6}$/.test(c));
+const isMaterialNo = c => /^\d{6,}$/.test(c) && !!(TAGS[c] || SERBYMAT[c] || SENDBACK[c] || TAGS[c.replace(/^0+/, '')] || /^18\d{6}$/.test(c));
 function startCooldown(){ coolUntil = Date.now() + COOLDOWN_MS; }
 // Pull the serial # and tech ID out of label lines like "Serial:S18017010502364" and "Tech:100712336".
 function labelIds(got){
@@ -658,7 +671,7 @@ function flushScan(){
 }
 // A 2D label: serial # first, then tech ID, then the material #.
 function handleLabel(L){
-  if (!Object.keys(TAGS).length && !Object.keys(SERIALS).length){ showMessage('Load the inventory files first', 'Then scan again.'); $('load').hidden = false; return; }
+  if (!Object.keys(TAGS).length && !Object.keys(SERIALS).length && !SENDBACK[L.mat]){ showMessage('Load the inventory files first', 'Then scan again.'); $('load').hidden = false; return; }
   for (const val of [L.serial, L.tech]){
     if (!val) continue;
     const r = resolve(val);
