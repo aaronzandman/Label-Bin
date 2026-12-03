@@ -10,7 +10,7 @@
 :root{
   --bg:#eef1f3; --panel:#fff; --ink:#1d2328; --muted:#5f6a72; --line:#d5dbe0; --steel:#5d666e;
   --bin:#0b6fb0; --bin-soft:#d6ecfa; --tote:#1a8a4e; --tote-soft:#dcf3e5; --lock:#a86a00; --lock-soft:#fdf0d5;
-  --ok:#1a8a4e; --ok-soft:#dcf3e5; --bad:#c0392b; --bad-soft:#fbe3e0;
+  --ok:#1a8a4e; --ok-soft:#dcf3e5; --bad:#c0392b; --bad-soft:#fbe3e0; --warn:#b98900; --warn-soft:#fff4c2; --warn-ink:#4d3a00;
   --f-display:"Barlow Condensed","Arial Narrow",Arial,sans-serif;
   --f-body:"Barlow",system-ui,"Segoe UI",sans-serif;
   --f-mono:"IBM Plex Mono",Consolas,ui-monospace,monospace;
@@ -18,7 +18,7 @@
 @media (prefers-color-scheme:dark){:root{
   --bg:#14181b; --panel:#1c2226; --ink:#e6eaed; --muted:#9aa5ad; --line:#2c343a; --steel:#8e99a2;
   --bin:#6cc1f5; --bin-soft:#15303f; --tote:#4fd18a; --tote-soft:#143524; --lock:#f0a830; --lock-soft:#382a10;
-  --ok:#4fd18a; --ok-soft:#163a26; --bad:#ff7b6b; --bad-soft:#3d1c18; color-scheme:dark}}
+  --ok:#4fd18a; --ok-soft:#163a26; --bad:#ff7b6b; --bad-soft:#3d1c18; --warn:#f2c230; --warn-soft:#3a3010; --warn-ink:#ffe9a3; color-scheme:dark}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{min-height:100%}
@@ -61,6 +61,11 @@ button.primary{background:var(--bin);border-color:var(--bin);color:var(--panel)}
 .eyebrow{font:600 clamp(16px,1.8vw,24px) var(--f-body);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .bigbin{font:700 clamp(56px,20vw,330px)/.88 var(--f-display);letter-spacing:.005em;margin:6px 0 4px;color:var(--bin);font-variant-numeric:tabular-nums;white-space:nowrap}
 .bigbin.num{font-size:clamp(140px,30vw,420px)}
+.answer.answer.warn{border-color:var(--warn);border-width:4px}
+.flag{background:var(--warn-soft);color:var(--warn-ink);border:2px solid var(--warn);border-radius:10px;padding:12px 16px;margin-bottom:16px;font-size:clamp(15px,1.4vw,19px);line-height:1.4}
+.flag b{display:block;font:700 clamp(18px,1.8vw,24px) var(--f-display);text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px}
+.flag code{font-family:var(--f-mono);background:var(--panel);border-radius:4px;padding:0 4px}
+.flag mark{background:var(--warn);color:var(--panel);border-radius:2px}
 .answer.unit{background:var(--tote-soft);border-color:var(--tote)}
 .unit .bigbin{color:var(--tote)}
 .bigbin.count{font-size:clamp(56px,12vw,200px)}
@@ -374,21 +379,57 @@ function resolve(raw){
   let s = raw.replace(/[\x00-\x1f]/g, '').replace(/^\][A-Za-z]\d/, '').trim();
   const m0 = s.match(/^(\d{1,2})\s*\*\s*(.+)$/); if (m0) s = m0[2].trim();
   if (s.includes('|')) s = s.split('|')[0].trim();
-  const look = id => {
-    const U = id.toUpperCase(), n = id.replace(/^0+/, '');
-    if (SERIALS[U]) return {kind: 'unit', units: [SERIALS[U]], via: 'Serial number'};
-    if (TECH[U] || TECH[n]) return {kind: 'unit', units: TECH[U] || TECH[n], via: 'Tech ID'};
-    if (EQUIP[U] || EQUIP[n]) return {kind: 'unit', units: [EQUIP[U] || EQUIP[n]], via: 'Equipment #'};
-    for (const k of [id, n]){
+  const FIELDS = [['s', 'Serial number'], ['tid', 'Tech ID'], ['eq', 'Equipment #']];
+  // 1. Serial # / tech ID / equipment #: identical, or identical apart from upper/lower case (flagged).
+  const exactUnit = id => {
+    const U = id.toUpperCase(), found = [];
+    for (const u of Object.values(SERIALS)) for (const [f, label] of FIELDS) if (u[f] && u[f].toUpperCase() === U) found.push({u, f, label});
+    if (!found.length) return null;
+    const units = [...new Set(found.map(x => x.u))], x = found[0];
+    const sameCase = found.every(y => y.u[y.f] === id);
+    return {kind: 'unit', units, via: x.label, flag: sameCase ? null : {type: 'case', entered: id, record: x.u[x.f], label: x.label}};
+  };
+  // 2. Material # of a part or a serialized part.
+  const material = id => {
+    for (const k of [id, id.replace(/^0+/, '')]){
       if (SERBYMAT[k]) return {kind: 'serialmat', mat: k, units: SERBYMAT[k]};
       if (TAGS[k]) return {kind: 'part', tag: TAGS[k]};
     }
     return null;
   };
-  let hit = look(s);
-  if (!hit){ const mm = s.match(/18\d{6}/); if (mm) hit = look(mm[0]); }
-  if (!hit && ALIAS[s.toUpperCase()]) hit = look(ALIAS[s.toUpperCase()]);
+  // 3. Not identical: extra characters before/after the record's ID, or the entry is part of a longer ID (flagged).
+  const nearUnit = id => {
+    const U = id.toUpperCase(); if (U.length < 5) return null;
+    const found = [];
+    for (const u of Object.values(SERIALS)) for (const [f, label] of FIELDS){
+      const V = (u[f] || '').toUpperCase(); if (V.length < 5) continue;
+      if (U.includes(V)) found.push({u, f, label, type: 'extra'});
+      else if (V.includes(U)) found.push({u, f, label, type: 'partial'});
+    }
+    if (!found.length) return null;
+    // Prefer "entry contains a whole ID" over "entry is part of an ID", and longer whole-ID matches over shorter.
+    const extra = found.filter(x => x.type === 'extra').sort((a, b) => b.u[b.f].length - a.u[a.f].length);
+    const best = extra.length ? extra.filter(x => x.u[x.f].length === extra[0].u[extra[0].f].length) : found;
+    const units = [...new Set(best.map(x => x.u))], x = best[0];
+    return {kind: 'unit', units, via: x.label, flag: {type: x.type, entered: id, record: x.u[x.f], label: x.label, many: units.length > 1}};
+  };
+  const look = id => exactUnit(id) || material(id);
+  let hit = look(s) || nearUnit(s);
+  if (!hit){ const mm = s.match(/18\d{6}/); if (mm) hit = material(mm[0]); }
+  if (!hit && ALIAS[s.toUpperCase()]) hit = look(ALIAS[s.toUpperCase()]) || nearUnit(ALIAS[s.toUpperCase()]);
   return {code: s, hit};
+}
+function flagHtml(fl){
+  if (!fl) return '';
+  const name = {'Serial number': 'serial number', 'Tech ID': 'tech ID', 'Equipment #': 'equipment #'}[fl.label] || fl.label;
+  const rec = fl.record, E = fl.entered, i = rec.toUpperCase().indexOf(E.toUpperCase());
+  const mark = (txt, part) => { const k = txt.toUpperCase().indexOf(part.toUpperCase()); return k < 0 ? esc(txt) : esc(txt.slice(0, k)) + '<mark>' + esc(txt.slice(k, k + part.length)) + '</mark>' + esc(txt.slice(k + part.length)); };
+  let msg;
+  if (fl.type === 'case') msg = `Upper/lower case differs. You entered <code>${esc(E)}</code>; the ${esc(name)} on file is <code>${esc(rec)}</code>.`;
+  else if (fl.type === 'extra') msg = `Your entry has extra characters. You entered <code>${mark(E, rec)}</code>; it contains the ${esc(name)} <code>${esc(rec)}</code>.`;
+  else msg = fl.many ? `No exact match. <code>${esc(E)}</code> is only part of these units' IDs.`
+                     : `No exact match. <code>${esc(E)}</code> is only part of the ${esc(name)} <code>${i < 0 ? esc(rec) : mark(rec, E)}</code>.`;
+  return `<div class="flag"><b>Check this match</b> ${msg} ${fl.many ? 'Pick the right unit from the list below.' : "Make sure it's the right unit."}</div>`;
 }
 
 let lastScan = '', lastAt = 0;
@@ -404,7 +445,7 @@ function handle(raw){
 }
 function render(h){
   if (h.kind === 'part') return show(h.tag);
-  if (h.kind === 'unit' && h.units.length === 1) return showUnit(h.units[0], h.via);
+  if (h.kind === 'unit' && h.units.length === 1) return showUnit(h.units[0], h.via, h.flag);
   return showUnits(h);
 }
 
@@ -426,13 +467,13 @@ function show(t){
 }
 const storedAt = u => u.loc || u.loc2 || u.fl || '';
 const unitDesc = u => u.d || (TAGS[u.m] ? TAGS[u.m].Description : '');
-function showUnit(u, via){
+function showUnit(u, via, flag){
   const where = storedAt(u);
   const facts = [['Material', u.m], ['Serial number', u.s], ['Tech ID', u.tid], ['Equipment #', u.eq],
                  ['Location (2nd column)', u.loc && u.loc2 ? u.loc2 : ''], ['Functional loc.', u.fl && where !== u.fl ? u.fl : ''],
                  ['Work center', u.wc], ['Stock type', u.st]].filter(f => f[1]);
-  $('answer').className = 'answer ' + (where ? 'unit' : 'bad');
-  $('answer').innerHTML = `
+  $('answer').className = 'answer ' + (where ? 'unit' : 'bad') + (flag ? ' warn' : '');
+  $('answer').innerHTML = `${flagHtml(flag)}
     <div class="eyebrow">${where ? 'Stored at' : 'Serialized unit'}${via ? ` · found by ${esc(via)}` : ''}</div>
     <div class="bigbin${where.length > 10 ? ' long' : ''}">${esc(where || 'NO LOCATION')}</div>
     ${where ? '' : '<div class="binname">No location in the serial file</div>'}
@@ -444,9 +485,9 @@ function showUnits(h){
   const byLoc = a => storedAt(a) ? storedAt(a) : '\uffff';
   const counts = locs.map(l => [l, units.filter(u => (storedAt(u) || 'No location') === l).length]).sort((a, b) => (a[0] === 'No location') - (b[0] === 'No location') || a[0].localeCompare(b[0]));
   const one = locs.length === 1 ? locs[0] : '';
-  const title = h.kind === 'serialmat' ? `Serialized part · ${units.length} unit${units.length > 1 ? 's' : ''}` : `${units.length} units share this ${esc(h.via || 'ID')}`;
-  $('answer').className = 'answer unit';
-  $('answer').innerHTML = `
+  const title = h.kind === 'serialmat' ? `Serialized part · ${units.length} unit${units.length > 1 ? 's' : ''}` : h.flag ? `${units.length} units partly match` : `${units.length} units share this ${esc(h.via || 'ID')}`;
+  $('answer').className = 'answer unit' + (h.flag ? ' warn' : '');
+  $('answer').innerHTML = `${flagHtml(h.flag)}
     <div class="eyebrow">${title}${one ? ' · all stored at' : ` · ${locs.length} locations`}</div>
     <div class="bigbin${one ? ((one.length > 10) ? ' long' : '') : ' count'}">${esc(one || units.length + ' units')}</div>
     <div class="part"><div class="desc">${esc(unitDesc(units[0]))}</div><div class="ids">Material ${esc(units[0].m)}</div></div>
@@ -463,9 +504,9 @@ function showUnknown(code){
 }
 function showMessage(big, small){ $('answer').className = 'answer'; $('answer').innerHTML = `<div class="idle">${esc(big)}<small>${esc(small)}</small></div>`; }
 function remember(h){
-  const label = h.kind === 'part' ? (isNum(h.tag.Bin) ? 'Bin ' : '') + h.tag.Bin : h.kind === 'unit' && h.units.length === 1 ? (storedAt(h.units[0]) || 'No location') : h.units.length + ' units';
+  const label = (h.flag ? '⚠ ' : '') + (h.kind === 'part' ? (isNum(h.tag.Bin) ? 'Bin ' : '') + h.tag.Bin : h.kind === 'unit' && h.units.length === 1 ? (storedAt(h.units[0]) || 'No location') : h.units.length + ' units');
   const desc = h.kind === 'part' ? h.tag.Description : (h.kind === 'unit' && h.units.length === 1 ? `SN ${h.units[0].s} · ` : '') + unitDesc(h.units[0]);
-  const key = h.kind + '|' + (h.kind === 'part' ? h.tag.Tag : h.kind === 'serialmat' ? h.mat : h.units.map(u => u.s).join(','));
+  const key = (h.flag ? 'f:' + h.flag.entered + '|' : '') + h.kind + '|' + (h.kind === 'part' ? h.tag.Tag : h.kind === 'serialmat' ? h.mat : h.units.map(u => u.s).join(','));
   const i = recent.findIndex(r => r.key === key); if (i >= 0) recent.splice(i, 1);
   recent.unshift({key, h, label, desc}); recent.length = Math.min(recent.length, 10);
   $('recentWrap').hidden = false;

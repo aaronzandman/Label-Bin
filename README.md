@@ -47,6 +47,19 @@ The page tells you which file is which by its columns, so you can pick both at o
 | `18000376` (material # of a part) | Its bin, the part, quantity on hand, and what else is in that bin |
 | `3011357356507538` (serial #) | Where that unit is stored, plus its material, tech ID, equipment #, work center and stock type |
 | `101203635` (tech ID) | The same as scanning its serial # |
+
+Serial #, tech ID and equipment # lookups must match exactly. A few near matches are still shown, but with a yellow
+**Check this match** box and a yellow border, so you can confirm it's the right unit:
+
+| Entered vs. what's on file | Result |
+|---|---|
+| Identical | Shown normally |
+| Same characters, different upper/lower case | Shown, flagged yellow |
+| Extra characters before or after the ID on file (e.g. a scanner prefix) | Shown, flagged yellow, with the matching part highlighted |
+| A run of 5 or more characters that is part of a longer ID on file | Shown, flagged yellow. If several units match, they're listed to pick from |
+| Anything else | **NOT FOUND** |
+
+Exact material numbers are always checked before the near-match rules.
 | `18011689` (material # of a serialized part) | Every unit of that material: a count per location and a list of units with their serial # and tech ID. Click a unit to show it on its own |
 | `18000376\|1` | Reads the material # out of an older printed label |
 | A shelf label whose barcode holds `18010703` / `Bin:` / a description | Uses only the first number (the material #) and ignores the rest. Applies only to this format: a number followed by a line starting with `Bin:` |
