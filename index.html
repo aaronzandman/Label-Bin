@@ -61,6 +61,17 @@ button.primary{background:var(--bin);border-color:var(--bin);color:var(--panel)}
 .eyebrow{font:600 clamp(16px,1.8vw,24px) var(--f-body);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .bigbin{font:700 clamp(56px,20vw,330px)/.88 var(--f-display);letter-spacing:.005em;margin:6px 0 4px;color:var(--bin);font-variant-numeric:tabular-nums;white-space:nowrap}
 .bigbin.num{font-size:clamp(140px,30vw,420px)}
+.answer.unit{background:var(--tote-soft);border-color:var(--tote)}
+.unit .bigbin{color:var(--tote)}
+.bigbin.count{font-size:clamp(56px,12vw,200px)}
+.loccounts{display:flex;flex-wrap:wrap;gap:6px 8px;margin-top:12px}
+.loccounts span{font:500 15px var(--f-body);background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:3px 10px}
+.loccounts b{font-family:var(--f-display);font-size:17px}
+.bigbin.long{font-size:clamp(44px,8vw,140px);white-space:normal;overflow-wrap:anywhere}
+dl.facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 18px;margin:14px 0 0;font-size:clamp(15px,1.4vw,20px)}
+dl.facts dt{color:var(--muted)} dl.facts dd{margin:0;font-family:var(--f-mono)}
+.unitlist{margin-top:14px} .unitlist tr[data-u]{cursor:pointer} .unitlist tr[data-u]:hover td{background:var(--bg)}
+.unitlist td.b{font:700 18px var(--f-display)}
 .tote .bigbin{color:var(--tote)} .lock .bigbin{color:var(--lock)} .bad .bigbin{color:var(--bad);font-size:clamp(48px,13vw,200px)}
 .binname{font:700 clamp(28px,4vw,56px)/1.05 var(--f-display);text-transform:uppercase;letter-spacing:.02em}
 .where{font:500 clamp(18px,2vw,28px)/1.3 var(--f-body);color:var(--muted);margin-top:4px}
@@ -99,13 +110,12 @@ input.tagin{width:100%;max-width:220px;font:500 14px var(--f-mono);padding:5px 7
     <h2>Load your inventory</h2>
     <p>Choose or drop both SAP exports (.xlsx or .csv). They're read in this browser only and never uploaded anywhere. This computer remembers them until you load new ones or clear them.</p>
     <div class="slots">
-      <div class="slot" id="slotInv"><b>Van inventory</b>Needs columns <code>Material</code>, <code>Material Description</code>, <code>Storage Location</code>, <code>Unrestricted</code></div>
-      <div class="slot" id="slotSer"><b>Serialized items</b>Needs columns <code>Serial Number</code>, <code>Material</code>, <code>Location</code></div>
+      <div class="slot" id="slotInv"><b>Inventory</b>Needs columns <code>Material</code>, <code>Material Description</code>, <code>Unrestricted</code></div>
+      <div class="slot" id="slotSer"><b>Serialized items</b>Needs columns <code>Serial Number</code>, <code>Material</code>, <code>Location</code>; <code>TechIdentNo.</code> for tech ID scans</div>
     </div>
     <div class="loadrow">
       <button class="primary" id="btnPick">Choose files</button>
       <input type="file" id="files" accept=".xlsx,.csv" multiple hidden>
-      <label for="van">Van / storage location</label><input type="text" id="van" value="V175" maxlength="8">
       <span class="spacer"></span>
       <button id="btnHide" hidden>Done</button>
     </div>
@@ -114,11 +124,11 @@ input.tagin{width:100%;max-width:220px;font:500 14px var(--f-mono);padding:5px 7
   </section>
 
   <div class="scan">
-    <input id="scan" autocomplete="off" spellcheck="false" placeholder="Scan or type a material # or serial #" aria-label="Scan input">
+    <input id="scan" autocomplete="off" spellcheck="false" placeholder="Scan or type a material #, serial # or tech ID" aria-label="Scan input">
   </div>
 
   <section id="answer" class="answer" aria-live="polite">
-    <div class="idle">Scan a part<small>The bin it goes in shows here.</small></div>
+    <div class="idle">Scan a part<small>Parts show their bin. Serialized units (by serial # or tech ID) show where they're stored.</small></div>
   </section>
 
   <section id="recentWrap" hidden>
@@ -276,14 +286,17 @@ async function onFiles(list){
       const kind = kindOf(rows);
       if (!kind){
         const heads = Object.keys(rows[0] || {}).slice(0, 8).join(', ') || 'none';
-        showErr(`${f.name}: these aren't the expected columns (found: ${heads}). The inventory needs Material, Material Description, Storage Location, Unrestricted. The serial list needs Serial Number, Material, Location.`);
+        showErr(`${f.name}: these aren't the expected columns (found: ${heads}). The inventory needs Material, Material Description, Unrestricted. The serial list needs Serial Number, Material, Location.`);
         continue;
       }
       if (kind === 'inv'){
         RAW.inv = rows.map(r => ({m: pick(r, ['Material']), d: pick(r, ['Material Description']), loc: pick(r, ['Storage Location']), q: pick(r, ['Unrestricted'])})).filter(r => r.m);
         RAW.invFile = f.name;
       } else {
-        RAW.ser = rows.map(r => ({s: pick(r, ['Serial Number']), m: pick(r, ['Material']), loc: pick(r, ['Location']), d: pick(r, ['Description'])})).filter(r => r.s && r.m);
+        RAW.ser = rows.map(r => ({s: pick(r, ['Serial Number']), m: pick(r, ['Material']), d: pick(r, ['Description']),
+          tid: pick(r, ['TechIdentNo.', 'TechIdentNo', 'Tech ID', 'Technical identification number']), eq: pick(r, ['Equipment']),
+          loc: pick(r, ['Location']), loc2: pick(r, ['Location.1']), fl: pick(r, ['Functional Loc.', 'Functional Location']),
+          wc: pick(r, ['Main WorkCtr', 'Main Work Center']), st: pick(r, ['Stock Type'])})).filter(r => r.s && r.m);
         RAW.serFile = f.name;
       }
     } catch (e) { showErr(`${f.name}: ${e.message}`); }
@@ -291,48 +304,49 @@ async function onFiles(list){
   RAW.loadedAt = new Date().toLocaleString();
   build(); save();
 }
+let TECH = {}, EQUIP = {}, SERBYMAT = {};
 function build(){
-  const van = $('van').value.trim().toUpperCase() || 'V175';
-  TAGS = {}; SERIALS = {}; BYBIN = {};
+  TAGS = {}; SERIALS = {}; BYBIN = {}; TECH = {}; EQUIP = {}; SERBYMAT = {};
   let noBin = 0;
-  for (const r of RAW.inv || []){
-    if (r.loc.toUpperCase() !== van) continue;
-    const b = BINMAP[r.m] || {}, bin = b.Bin || 'NO BIN', loc = LOCS[bin] || {};
-    if (!b.Bin) noBin++;
-    const t = {Tag: r.m, Bin: bin, BinName: loc.BinName || (b.Bin ? '' : 'Not in layout/v175_bins.csv yet'), Where: loc.Where || '',
-               Maker: b.Maker || '', Model: b.Model || '', Group: b.Group || '', Description: r.d, OnHand: r.q, ZPL: ''};
-    TAGS[t.Tag] = t; (BYBIN[t.Bin] ||= []).push(t);
-  }
   for (const s of RAW.ser || []){
-    if (s.loc.toUpperCase() !== van) continue;
-    if (!TAGS[s.m]){   // serialized unit whose material isn't on the inventory export
-      const b = BINMAP[s.m] || {}, bin = b.Bin || 'NO BIN', loc = LOCS[bin] || {};
-      TAGS[s.m] = {Tag: s.m, Bin: bin, BinName: loc.BinName || '', Where: loc.Where || '', Maker: b.Maker || '', Model: b.Model || '', Group: b.Group || '', Description: s.d, OnHand: '', ZPL: ''};
-      (BYBIN[bin] ||= []).push(TAGS[s.m]);
-    }
-    SERIALS[s.s.toUpperCase()] = {Serial: s.s, Tag: s.m, ZPL: ''};
+    const u = {...s, Serial: s.s, Tag: s.m};
+    SERIALS[s.s.toUpperCase()] = u;
+    if (s.tid) (TECH[s.tid.toUpperCase()] ||= []).push(u);
+    if (s.eq) EQUIP[s.eq.toUpperCase()] = u;
+    (SERBYMAT[s.m] ||= []).push(u);
   }
-  renderLoadState(van, noBin);
+  for (const r of RAW.inv || []){
+    if (TAGS[r.m]){ const a = parseFloat(TAGS[r.m].OnHand) || 0, b = parseFloat(r.q) || 0; TAGS[r.m].OnHand = String(a + b); continue; }
+    const serialized = !!SERBYMAT[r.m];
+    const b = BINMAP[r.m] || {}, bin = serialized ? '' : (b.Bin || 'NO BIN'), loc = LOCS[bin] || {};
+    if (!serialized && !b.Bin) noBin++;
+    const t = {Tag: r.m, Bin: bin, BinName: loc.BinName || (b.Bin ? '' : 'Not in layout/v175_bins.csv yet'), Where: loc.Where || '',
+               Maker: b.Maker || '', Model: b.Model || '', Group: b.Group || '', Description: r.d, OnHand: r.q, Serialized: serialized};
+    TAGS[t.Tag] = t; if (!serialized) (BYBIN[t.Bin] ||= []).push(t);
+  }
+  renderLoadState(noBin);
 }
-function renderLoadState(van, noBin){
-  const nInv = RAW.inv ? Object.values(TAGS).filter(t => t.OnHand !== '').length : 0, nSer = Object.keys(SERIALS).length;
+function renderLoadState(noBin){
+  const nInv = Object.values(TAGS).filter(t => !t.Serialized).length, nSer = Object.keys(SERIALS).length;
+  const oldSer = RAW.ser && RAW.ser.length && !('tid' in RAW.ser[0]);
   $('slotInv').className = 'slot' + (RAW.inv ? ' ok' : '');
-  $('slotSer').className = 'slot' + (RAW.ser ? ' ok' : '');
-  if (RAW.inv) $('slotInv').innerHTML = `<b>Van inventory ✓</b>${esc(RAW.invFile)} · ${nInv} parts in ${esc(van)}`;
-  if (RAW.ser) $('slotSer').innerHTML = `<b>Serialized items ✓</b>${esc(RAW.serFile)} · ${nSer} serials in ${esc(van)}`;
-  const ready = RAW.inv && RAW.ser;
+  $('slotSer').className = 'slot' + (RAW.ser && !oldSer ? ' ok' : '');
+  if (RAW.inv) $('slotInv').innerHTML = `<b>Inventory ✓</b>${esc(RAW.invFile)} · ${nInv} non-serialized parts`;
+  if (RAW.ser) $('slotSer').innerHTML = oldSer ? `<b>Serialized items: load again</b>This page can now find units by tech ID and show where each one is stored. Choose the serial file again to turn that on.`
+                                              : `<b>Serialized items ✓</b>${esc(RAW.serFile)} · ${nSer} units`;
+  const ready = RAW.inv && RAW.ser && !oldSer;
   $('btnHide').hidden = !ready;
+  if (oldSer) $('load').hidden = false;
   $('loadNote').textContent = ready && noBin ? `${noBin} part${noBin > 1 ? 's' : ''} in this inventory ${noBin > 1 ? 'have' : 'has'} no bin yet. They show as NO BIN until added to layout/v175_bins.csv.` : '';
-  if (ready && !nInv) showErr(`No rows for ${van} in the inventory file. Check the van / storage location box.`);
   $('summary').hidden = !(RAW.inv || RAW.ser);
-  $('summary').innerHTML = `<span><b>${nInv}</b> parts · <b>${nSer}</b> serials · ${esc(van)}</span><span>Loaded ${esc(RAW.loadedAt)}</span>
+  $('summary').innerHTML = `<span><b>${nInv}</b> parts · <b>${nSer}</b> serialized units</span><span>Loaded ${esc(RAW.loadedAt)}</span>
     <button id="btnShowLoad">Load new files</button><button id="btnForget">Forget files on this computer</button>`;
   $('btnShowLoad').onclick = () => { $('load').hidden = false; };
   $('btnForget').onclick = () => { RAW = {inv: null, ser: null, invFile: '', serFile: '', loadedAt: ''}; try { localStorage.removeItem(STORE_KEY); } catch (e) {} location.reload(); };
 }
-function save(){ try { localStorage.setItem(STORE_KEY, JSON.stringify({...RAW, van: $('van').value})); } catch (e) {} }
+function save(){ try { localStorage.setItem(STORE_KEY, JSON.stringify(RAW)); } catch (e) {} }
 function restore(){
-  try { const d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); if (d){ RAW = d; if (d.van) $('van').value = d.van; return true; } } catch (e) {}
+  try { const d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); if (d){ RAW = d; return true; } } catch (e) {}
   return false;
 }
 function showErr(t){ $('loadErr').hidden = !t; $('loadErr').textContent = t; }
@@ -347,31 +361,35 @@ function syncAlias(){ ALIAS = {}; for (const u of UNKNOWN) if (u.tag) ALIAS[u.co
 function logUnknown(code){ if (!UNKNOWN.some(u => u.code.toUpperCase() === code.toUpperCase())){ UNKNOWN.unshift({code, tag: '', seen: new Date().toLocaleString()}); saveUnknown(); } }
 function renderUnknown(){
   $('unkWrap').hidden = !UNKNOWN.length;
-  $('unk').innerHTML = UNKNOWN.map((u, i) => `<tr><td class="m">${esc(u.code)}</td><td><input type="text" class="tagin" data-u="${i}" value="${esc(u.tag)}" placeholder="material # or serial #" aria-label="Material for ${esc(u.code)}"></td><td>${esc(u.seen)}</td><td><button data-ud="${i}">Remove</button></td></tr>`).join('');
+  $('unk').innerHTML = UNKNOWN.map((u, i) => `<tr><td class="m">${esc(u.code)}</td><td><input type="text" class="tagin" data-u="${i}" value="${esc(u.tag)}" placeholder="material #, serial # or tech ID" aria-label="Material for ${esc(u.code)}"></td><td>${esc(u.seen)}</td><td><button data-ud="${i}">Remove</button></td></tr>`).join('');
   $('unk').querySelectorAll('[data-u]').forEach(inp => inp.onchange = () => { UNKNOWN[+inp.dataset.u].tag = inp.value.trim(); saveUnknown(); });
   $('unk').querySelectorAll('[data-ud]').forEach(b => b.onclick = () => { UNKNOWN.splice(+b.dataset.ud, 1); saveUnknown(); });
 }
 
 
 /* ---------------- scan handling ---------------- */
+// Returns {kind:'unit', units:[...]} for a serial / tech ID / equipment #, {kind:'serialmat', mat, units} for the
+// material # of a serialized part, {kind:'part', tag} for a non-serialized part, or null.
 function resolve(raw){
   let s = raw.replace(/[\x00-\x1f]/g, '').replace(/^\][A-Za-z]\d/, '').trim();
-  let copies = 1, m;
-  if ((m = s.match(/^(\d{1,2})\s*\*\s*(.+)$/))){ copies = +m[1]; s = m[2].trim(); }
+  const m0 = s.match(/^(\d{1,2})\s*\*\s*(.+)$/); if (m0) s = m0[2].trim();
   if (s.includes('|')) s = s.split('|')[0].trim();
   const look = id => {
-    const U = id.toUpperCase();
-    if (SERIALS[U]) return {serial: SERIALS[U], tag: TAGS[SERIALS[U].Tag]};
-    if (TAGS[id]) return {tag: TAGS[id]};
-    const n = id.replace(/^0+/, ''); if (TAGS[n]) return {tag: TAGS[n]};
+    const U = id.toUpperCase(), n = id.replace(/^0+/, '');
+    if (SERIALS[U]) return {kind: 'unit', units: [SERIALS[U]], via: 'Serial number'};
+    if (TECH[U] || TECH[n]) return {kind: 'unit', units: TECH[U] || TECH[n], via: 'Tech ID'};
+    if (EQUIP[U] || EQUIP[n]) return {kind: 'unit', units: [EQUIP[U] || EQUIP[n]], via: 'Equipment #'};
+    for (const k of [id, n]){
+      if (SERBYMAT[k]) return {kind: 'serialmat', mat: k, units: SERBYMAT[k]};
+      if (TAGS[k]) return {kind: 'part', tag: TAGS[k]};
+    }
     return null;
   };
   let hit = look(s);
-  if (!hit){ const mm = s.match(/18\d{6}/); if (mm && TAGS[mm[0]]) hit = {tag: TAGS[mm[0]]}; }
+  if (!hit){ const mm = s.match(/18\d{6}/); if (mm) hit = look(mm[0]); }
   if (!hit && ALIAS[s.toUpperCase()]) hit = look(ALIAS[s.toUpperCase()]);
-  return {code: s, copies, hit};
+  return {code: s, hit};
 }
-
 
 let lastScan = '', lastAt = 0;
 const recent = [];
@@ -379,46 +397,80 @@ function handle(raw){
   if (!raw.trim()) return;
   if (raw === lastScan && Date.now() - lastAt < 800) return;   // scanner double-send
   lastScan = raw; lastAt = Date.now();
-  if (!Object.keys(TAGS).length){ showMessage('Load the inventory files first', 'Then scan again.'); $('load').hidden = false; return; }
+  if (!Object.keys(TAGS).length && !Object.keys(SERIALS).length){ showMessage('Load the inventory files first', 'Then scan again.'); $('load').hidden = false; return; }
   const res = resolve(raw);
   if (!res.hit){ beep(); logUnknown(res.code); showUnknown(res.code); return; }
-  const {tag} = res.hit; let {serial} = res.hit;
-  const sers = Object.values(SERIALS).filter(s => s.Tag === tag.Tag);
-  if (!serial && sers.length === 1) serial = sers[0];
-  show(tag, serial, sers.length);
-  remember(tag, serial);
+  render(res.hit); remember(res.hit);
+}
+function render(h){
+  if (h.kind === 'part') return show(h.tag);
+  if (h.kind === 'unit' && h.units.length === 1) return showUnit(h.units[0], h.via);
+  return showUnits(h);
 }
 
 /* ---------------- display ---------------- */
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function zone(b){ return b === 'NO BIN' ? 'bad' : b.startsWith('TOTE') ? 'tote' : /^(C-D[MR]|C-FLOOR)/.test(b) ? 'lock' : 'bin'; }
 const isNum = b => /^\d+$/.test(b);
-function show(t, serial, nSer){
+function show(t){
   const z = zone(t.Bin), others = (BYBIN[t.Bin] || []).filter(o => o.Tag !== t.Tag);
-  const ids = [`Material ${t.Tag}`, serial ? `SN ${serial.Serial}` : (nSer > 1 ? `${nSer} serialized units` : ''), t.OnHand !== '' ? `On hand ${t.OnHand}` : ''].filter(Boolean);
+  const ids = [`Material ${t.Tag}`, t.OnHand !== '' ? `On hand ${t.OnHand}` : ''].filter(Boolean);
   $('answer').className = 'answer ' + z;
   $('answer').innerHTML = `
-    <div class="eyebrow">${z === 'tote' ? 'Green tote' : z === 'bad' ? 'No bin assigned' : isNum(t.Bin) ? 'Goes in bin' : 'Goes in'}</div>
+    <div class="eyebrow">${z === 'bad' ? 'No bin assigned' : isNum(t.Bin) ? 'Goes in bin' : 'Goes in'}</div>
     <div class="bigbin${isNum(t.Bin) ? ' num' : ''}">${esc(t.Bin)}</div>
     <div class="binname">${esc(t.BinName || (t.Bin === 'NO BIN' ? 'Add it to layout/v175_bins.csv' : ''))}</div>
     ${t.Where ? `<div class="where">${esc(t.Where)}</div>` : ''}
-    ${z === 'lock' ? '<div><span class="locked">Locked storage</span></div>' : ''}
     <div class="part"><div class="desc">${esc(t.Description)}</div><div class="ids">${ids.map(esc).join(' · ')}</div></div>
     ${others.length && z !== 'bad' ? `<div class="also">Also in <b>${isNum(t.Bin) ? 'bin ' : ''}${esc(t.Bin)}</b>: ${others.slice(0, 10).map(o => esc(o.Description)).join(' · ')}${others.length > 10 ? ` · +${others.length - 10} more` : ''}</div>` : ''}`;
 }
+const storedAt = u => u.loc || u.loc2 || u.fl || '';
+const unitDesc = u => u.d || (TAGS[u.m] ? TAGS[u.m].Description : '');
+function showUnit(u, via){
+  const where = storedAt(u);
+  const facts = [['Material', u.m], ['Serial number', u.s], ['Tech ID', u.tid], ['Equipment #', u.eq],
+                 ['Location (2nd column)', u.loc && u.loc2 ? u.loc2 : ''], ['Functional loc.', u.fl && where !== u.fl ? u.fl : ''],
+                 ['Work center', u.wc], ['Stock type', u.st]].filter(f => f[1]);
+  $('answer').className = 'answer ' + (where ? 'unit' : 'bad');
+  $('answer').innerHTML = `
+    <div class="eyebrow">${where ? 'Stored at' : 'Serialized unit'}${via ? ` · found by ${esc(via)}` : ''}</div>
+    <div class="bigbin${where.length > 10 ? ' long' : ''}">${esc(where || 'NO LOCATION')}</div>
+    ${where ? '' : '<div class="binname">No location in the serial file</div>'}
+    <div class="part"><div class="desc">${esc(unitDesc(u))}</div></div>
+    <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
+}
+function showUnits(h){
+  const units = h.units, locs = [...new Set(units.map(u => storedAt(u) || 'No location'))];
+  const byLoc = a => storedAt(a) ? storedAt(a) : '\uffff';
+  const counts = locs.map(l => [l, units.filter(u => (storedAt(u) || 'No location') === l).length]).sort((a, b) => (a[0] === 'No location') - (b[0] === 'No location') || a[0].localeCompare(b[0]));
+  const one = locs.length === 1 ? locs[0] : '';
+  const title = h.kind === 'serialmat' ? `Serialized part · ${units.length} unit${units.length > 1 ? 's' : ''}` : `${units.length} units share this ${esc(h.via || 'ID')}`;
+  $('answer').className = 'answer unit';
+  $('answer').innerHTML = `
+    <div class="eyebrow">${title}${one ? ' · all stored at' : ` · ${locs.length} locations`}</div>
+    <div class="bigbin${one ? ((one.length > 10) ? ' long' : '') : ' count'}">${esc(one || units.length + ' units')}</div>
+    <div class="part"><div class="desc">${esc(unitDesc(units[0]))}</div><div class="ids">Material ${esc(units[0].m)}</div></div>
+    ${one ? '' : `<div class="loccounts">${counts.map(([l, n]) => `<span><b>${esc(l)}</b> × ${n}</span>`).join('')}</div>`}
+    <div class="tbl unitlist"><table><thead><tr><th>Stored at</th><th>Serial number</th><th>Tech ID</th><th>Equipment #</th></tr></thead><tbody>
+    ${units.slice().sort((a, b) => byLoc(a) < byLoc(b) ? -1 : byLoc(a) > byLoc(b) ? 1 : 0).map((u, i) => `<tr data-u="${esc(u.s)}"><td class="b">${esc(storedAt(u) || '—')}</td><td class="m">${esc(u.s)}</td><td class="m">${esc(u.tid)}</td><td class="m">${esc(u.eq)}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  $('answer').querySelectorAll('[data-u]').forEach(tr => tr.onclick = () => { const u = SERIALS[tr.dataset.u.toUpperCase()]; render({kind: 'unit', units: [u], via: 'Serial number'}); remember({kind: 'unit', units: [u], via: 'Serial number'}); $('scan').focus(); });
+}
 function showUnknown(code){
   $('answer').className = 'answer bad';
-  $('answer').innerHTML = `<div class="eyebrow">Not in the loaded inventory</div><div class="bigbin">NOT FOUND</div>
+  $('answer').innerHTML = `<div class="eyebrow">Not in the loaded files</div><div class="bigbin">NOT FOUND</div>
     <div class="part"><div class="desc">${esc(code)}</div><div class="ids">Listed under Unknown codes below</div></div>`;
 }
 function showMessage(big, small){ $('answer').className = 'answer'; $('answer').innerHTML = `<div class="idle">${esc(big)}<small>${esc(small)}</small></div>`; }
-function remember(t, serial){
-  const key = t.Tag + (serial ? '|' + serial.Serial : '');
+function remember(h){
+  const label = h.kind === 'part' ? (isNum(h.tag.Bin) ? 'Bin ' : '') + h.tag.Bin : h.kind === 'unit' && h.units.length === 1 ? (storedAt(h.units[0]) || 'No location') : h.units.length + ' units';
+  const desc = h.kind === 'part' ? h.tag.Description : (h.kind === 'unit' && h.units.length === 1 ? `SN ${h.units[0].s} · ` : '') + unitDesc(h.units[0]);
+  const key = h.kind + '|' + (h.kind === 'part' ? h.tag.Tag : h.kind === 'serialmat' ? h.mat : h.units.map(u => u.s).join(','));
   const i = recent.findIndex(r => r.key === key); if (i >= 0) recent.splice(i, 1);
-  recent.unshift({key, t, serial}); recent.length = Math.min(recent.length, 10);
+  recent.unshift({key, h, label, desc}); recent.length = Math.min(recent.length, 10);
   $('recentWrap').hidden = false;
-  $('recent').innerHTML = recent.map((r, i) => `<button data-r="${i}"><span class="rb">${isNum(r.t.Bin) ? 'Bin ' : ''}${esc(r.t.Bin)}</span><span class="rd">${esc(r.t.Description)}</span></button>`).join('');
-  $('recent').querySelectorAll('[data-r]').forEach(b => b.onclick = () => { const r = recent[+b.dataset.r]; show(r.t, r.serial, 0); $('scan').focus(); });
+  $('recent').innerHTML = recent.map((r, i) => `<button data-r="${i}"><span class="rb">${esc(r.label)}</span><span class="rd">${esc(r.desc)}</span></button>`).join('');
+  $('recent').querySelectorAll('[data-r]').forEach(b => b.onclick = () => { render(recent[+b.dataset.r].h); $('scan').focus(); });
 }
 let actx;
 function beep(){
@@ -437,7 +489,6 @@ document.addEventListener('fullscreenchange', () => { $('btnFull').textContent =
 $('btnPick').onclick = () => $('files').click();
 $('files').onchange = e => { onFiles([...e.target.files]); e.target.value = ''; };
 $('btnHide').onclick = () => { $('load').hidden = true; $('scan').focus(); };
-$('van').onchange = () => { build(); save(); };
 const zoneEl = $('load');
 ['dragenter', 'dragover'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); zoneEl.hidden = false; zoneEl.classList.add('drag'); }));
 ['dragleave', 'drop'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); zoneEl.classList.remove('drag'); }));
@@ -446,7 +497,7 @@ document.addEventListener('click', e => { if (!e.target.closest('button,input,la
 
 (async () => {
   await loadLayout();
-  if (restore()){ build(); if (RAW.inv && RAW.ser) $('load').hidden = true; }
+  if (restore()){ build(); if (RAW.inv && RAW.ser && (!RAW.ser.length || 'tid' in RAW.ser[0])) $('load').hidden = true; }
   loadUnknown(); renderUnknown();
   $('scan').focus();
 })();

@@ -1,8 +1,12 @@
 # V175 Bin Finder
 
-Scan a material number or serial number and the page shows, in very large type, which bin of van V175 it goes in.
-Parts are grouped by equipment model, one model per bin, in **bins 1-40** (for example bin 1 = Lexmark MS725 / MS823); bins 41-50 are spare. Serialized units keep
-their own spots (locked drawers, green totes, cargo floor).
+Scan a part and the page shows, in very large type, where it goes or where it is:
+
+- **Non-serialized parts** (scan the material #): the bin it goes in. Parts are grouped by equipment model, one model
+  per bin, in **bins 1-40** (for example bin 1 = Lexmark MS725 / MS823); bins 41-50 are spare.
+- **Serialized units** (scan the serial # or the tech ID, either one): where the unit is stored right now, from the
+  serial file's `Location` column (for example `V175`, `V147`, `S048`). No bin.
+
 Nothing prints and nothing is installed.
 
 No inventory is stored in this repository. Each person loads their own SAP exports into the page,
@@ -14,8 +18,8 @@ you load new ones or click **Forget files on this computer**.
 | Path | What it is |
 |---|---|
 | `index.html` | The bin finder page |
-| `layout/v175_bins.csv` | Which bin each material number goes in (1-50, or a spot code for serialized units), plus maker / model / equipment group |
-| `layout/v175_locations.csv` | What each bin holds (bins 1-50 and the serialized-unit spots) |
+| `layout/v175_bins.csv` | Which bin (1-50) each non-serialized material number goes in, plus maker / model / equipment group |
+| `layout/v175_locations.csv` | What each bin holds |
 
 The page reads the two layout files from the same site, so open it from a web address (for example GitHub Pages),
 not by double-clicking `index.html`.
@@ -24,25 +28,28 @@ not by double-clicking `index.html`.
 
 | File | Required columns |
 |---|---|
-| Van inventory (e.g. `VanInventory.xlsx`) | `Material`, `Material Description`, `Storage Location`, `Unrestricted` |
-| Serialized items (e.g. `7510.xlsx`) | `Serial Number`, `Material`, `Location` (`Description` is used if present) |
+| Inventory (e.g. `VanInventory.xlsx`) | `Material`, `Material Description`, `Unrestricted` |
+| Serialized items (e.g. `7510.xlsx`) | `Serial Number`, `Material`, `Location`. Also used when present: `TechIdentNo.` (tech ID scans), `Equipment`, the second `Location` column, `Functional Loc.`, `Main WorkCtr`, `Stock Type`, `Description` |
 
-`.xlsx` and `.csv` both work. Only rows whose storage location / location matches the van box (default `V175`) are used.
+`.xlsx` and `.csv` both work. Every row is used: there's no van or storage location to enter. The serial file can cover
+the whole division, and any unit in it can be looked up.
 The page tells you which file is which by its columns, so you can pick both at once or drag them onto the page.
 
 ## Using it
 
 1. Open the page and load the two files once.
 2. Click in the scan box (it stays selected) and scan, or type and press Enter.
-3. The bin number fills the screen (blue). Serialized units show their spot instead: green for a tote, amber for
-   locked storage, blue for the cargo floor. Red means the code isn't found or the part has no bin yet. **Full screen** hides the browser's bars.
+3. A part's bin number fills the screen in blue. A serialized unit's stored location fills it in green. Red means the
+   code isn't found, the part has no bin yet, or the unit has no location in the serial file. **Full screen** hides the browser's bars.
 
 | Scan or type | Shows |
 |---|---|
-| `18000376` (material #) | Its bin, bin name and where it is, the part, quantity on hand, and what else is in that bin |
-| `CNC41931WD` (serial #) | The same, with that unit's serial |
+| `18000376` (material # of a part) | Its bin, the part, quantity on hand, and what else is in that bin |
+| `3011357356507538` (serial #) | Where that unit is stored, plus its material, tech ID, equipment #, work center and stock type |
+| `101203635` (tech ID) | The same as scanning its serial # |
+| `18011689` (material # of a serialized part) | Every unit of that material: a count per location and a list of units with their serial # and tech ID. Click a unit to show it on its own |
 | `18000376\|1` | Reads the material # out of an older printed label |
-| Unknown code | **NOT FOUND**, a beep, and the code is listed under **Unknown codes**. Type the material # next to it and that code works from then on (saved in this browser) |
+| Unknown code | **NOT FOUND**, a beep, and the code is listed under **Unknown codes**. Type the material #, serial # or tech ID next to it and that code works from then on (saved in this browser) |
 
 **Recent** under the display lists the last 10 parts scanned; click one to show it again.
 
