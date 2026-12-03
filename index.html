@@ -522,29 +522,37 @@ function beep(){
 }
 
 // A scanner types a whole barcode in a few milliseconds. Some labels hold several lines (material #, "Bin:", description),
-// and the scanner presses Enter after each line. So lines are collected until the typing pauses, then handled as one scan.
-const SCAN_GAP_MS = 150;
-let lines = [], flushTimer = null;
+// and the scanner presses Enter after each line. Lines are collected until the typing pauses, then handled as one scan.
+// After a material # is read, everything else that arrives during a short cooldown is ignored (the rest of that label).
+const SCAN_GAP_MS = 150, COOLDOWN_MS = 1500, COOLDOWN_TAIL_MS = 400;
+let lines = [], flushTimer = null, coolUntil = 0;
+const inCooldown = () => Date.now() < coolUntil;
+const isMaterialNo = c => /^\d{6,}$/.test(c) && !!(TAGS[c] || SERBYMAT[c] || TAGS[c.replace(/^0+/, '')] || /^18\d{6}$/.test(c));
+function startCooldown(){ coolUntil = Date.now() + COOLDOWN_MS; }
 function flushScan(){
   flushTimer = null;
   const rest = $('scan').value; if (rest.trim()){ lines.push(rest); $('scan').value = ''; }
   const got = lines; lines = [];
   if (!got.length) return;
+  if (inCooldown()){ coolUntil = Math.max(coolUntil, Date.now() + COOLDOWN_TAIL_MS); return; }   // tail of the last label: ignore
   // Shelf-label format: first line is the material #, a following line starts with "Bin:" -> use only the first number.
   const flat = got.join('\n');
   const m = flat.match(/^\s*(\d{6,})\s*Bin\s*:/i);
-  if (m) return handle(m[1]);
+  if (m){ startCooldown(); return handle(m[1]); }
+  const first = got[0].trim();
+  if (isMaterialNo(first)){ startCooldown(); return handle(first); }   // a material # first: ignore the rest of this scan
   for (const line of got) handle(line);   // anything else: each line is its own scan, as before
 }
 $('scan').addEventListener('keydown', e => {
   if (e.key === 'Enter' || e.key === 'Tab'){
     e.preventDefault();
+    if (inCooldown()){ e.target.value = ''; coolUntil = Math.max(coolUntil, Date.now() + COOLDOWN_TAIL_MS); return; }
     lines.push(e.target.value); e.target.value = '';
     clearTimeout(flushTimer); flushTimer = setTimeout(flushScan, SCAN_GAP_MS);
   }
 });
 // More characters arriving after an Enter = the next line of the same barcode: wait for it.
-$('scan').addEventListener('input', () => { if (lines.length){ clearTimeout(flushTimer); flushTimer = setTimeout(flushScan, SCAN_GAP_MS * 2); } });
+$('scan').addEventListener('input', () => { if (lines.length || inCooldown()){ clearTimeout(flushTimer); flushTimer = setTimeout(flushScan, SCAN_GAP_MS * 2); } });
 $('btnFull').onclick = async () => {
   try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch (e) {}
   $('scan').focus();
