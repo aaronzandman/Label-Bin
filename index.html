@@ -136,11 +136,11 @@ input.tagin{width:100%;max-width:220px;font:500 14px var(--f-mono);padding:5px 7
   </section>
 
   <div class="scan">
-    <input id="scan" autocomplete="off" spellcheck="false" placeholder="Scan or type a material #, serial # or tech ID" aria-label="Scan input">
+    <input id="scan" autocomplete="off" spellcheck="false" placeholder="Scan, or type a material #, serial #, tech ID or description" aria-label="Scan input">
   </div>
 
   <section id="answer" class="answer" aria-live="polite">
-    <div class="idle">Scan a part<small>Parts show their bin. Serialized units (by serial # or tech ID) show where they're stored.</small></div>
+    <div class="idle">Scan a part<small>Parts show their bin. Serialized units (by serial # or tech ID) show where they're stored. You can also type words from a description.</small></div>
   </section>
 
   <section id="recentWrap" hidden>
@@ -451,10 +451,33 @@ function handle(raw){
   lastScan = raw; lastAt = Date.now();
   if (!Object.keys(TAGS).length && !Object.keys(SERIALS).length){ showMessage('Load the inventory files first', 'Then scan again.'); $('load').hidden = false; return; }
   const res = resolve(raw);
-  if (!res.hit){ beep(); logUnknown(res.code); showUnknown(res.code); return; }
+  if (!res.hit){
+    // Nothing matched an ID or material #: try the descriptions.
+    const found = searchDesc(res.code);
+    if (found.length === 1){ render(found[0]); remember(found[0]); return; }
+    if (found.length > 1){ const h = {kind: 'search', q: res.code, list: found}; render(h); remember(h); return; }
+    beep(); logUnknown(res.code); showUnknown(res.code); return;
+  }
   render(res.hit); remember(res.hit);
 }
+// Description search: every word typed must appear in the description (or maker / model), any order, any case.
+function searchDesc(q){
+  const words = q.toUpperCase().split(/\s+/).filter(Boolean);
+  if (!words.length || q.replace(/\s+/g, '').length < 3) return [];
+  const out = [], hay = (...xs) => xs.filter(Boolean).join(' ').toUpperCase();
+  for (const t of Object.values(TAGS)){
+    if (t.Serialized) continue;
+    if (words.every(w => hay(t.Description, t.Maker, t.Model).includes(w))) out.push({kind: 'part', tag: t});
+  }
+  for (const [m, units] of Object.entries(SERBYMAT)){
+    const d = units[0].d || (TAGS[m] ? TAGS[m].Description : '');
+    if (words.every(w => hay(d, (TAGS[m] || {}).Model, (TAGS[m] || {}).Maker).includes(w))) out.push({kind: 'serialmat', mat: m, units});
+  }
+  const desc = h => h.kind === 'part' ? h.tag.Description : (h.units[0].d || '');
+  return out.sort((a, b) => desc(a).localeCompare(desc(b)));
+}
 function render(h){
+  if (h.kind === 'search') return showResults(h);
   if (h.kind === 'part') return show(h.tag, h.flag);
   if (h.kind === 'unit' && h.units.length === 1) return showUnit(h.units[0], h.via, h.flag);
   return showUnits(h);
@@ -531,6 +554,20 @@ function showUnits(h){
   wirePartsBins();
   $('answer').querySelectorAll('[data-u]').forEach(tr => tr.onclick = () => { const u = SERIALS[tr.dataset.u.toUpperCase()]; render({kind: 'unit', units: [u], via: 'Serial number'}); remember({kind: 'unit', units: [u], via: 'Serial number'}); $('scan').focus(); });
 }
+function showResults(h){
+  const list = h.list.slice(0, 60);
+  $('answer').className = 'answer';
+  $('answer').innerHTML = `<div class="eyebrow">Description search</div>
+    <div class="bigbin count">${h.list.length} matches</div>
+    <div class="binname">“${esc(h.q)}”</div>
+    <div class="tbl unitlist"><table><thead><tr><th>Where</th><th>Description</th><th>Material</th><th>On hand</th></tr></thead><tbody>
+    ${list.map((x, i) => x.kind === 'part'
+      ? `<tr data-i="${i}"><td class="b">${isNum(x.tag.Bin) ? 'Bin ' : ''}${esc(x.tag.Bin)}</td><td>${esc(x.tag.Description)}</td><td class="m">${esc(x.tag.Tag)}</td><td class="m">${esc(x.tag.OnHand)}</td></tr>`
+      : `<tr data-i="${i}"><td class="b">Serialized</td><td>${esc(x.units[0].d || (TAGS[x.mat] || {}).Description || '')}</td><td class="m">${esc(x.mat)}</td><td class="m">${x.units.length} unit${x.units.length > 1 ? 's' : ''}</td></tr>`).join('')}
+    </tbody></table></div>
+    ${h.list.length > list.length ? `<div class="also">Showing the first ${list.length}. Add another word to narrow it down.</div>` : ''}`;
+  $('answer').querySelectorAll('[data-i]').forEach(tr => tr.onclick = () => { const x = list[+tr.dataset.i]; render(x); remember(x); $('scan').focus(); });
+}
 function showUnknown(code){
   $('answer').className = 'answer bad';
   $('answer').innerHTML = `<div class="eyebrow">Not in the loaded files</div><div class="bigbin">NOT FOUND</div>
@@ -538,9 +575,9 @@ function showUnknown(code){
 }
 function showMessage(big, small){ $('answer').className = 'answer'; $('answer').innerHTML = `<div class="idle">${esc(big)}<small>${esc(small)}</small></div>`; }
 function remember(h){
-  const label = (h.flag ? '⚠ ' : '') + (h.kind === 'part' ? (isNum(h.tag.Bin) ? 'Bin ' : '') + h.tag.Bin : h.kind === 'unit' && h.units.length === 1 ? (storedAt(h.units[0]) || 'No location') : h.units.length + ' units');
-  const desc = h.kind === 'part' ? h.tag.Description : (h.kind === 'unit' && h.units.length === 1 ? `SN ${h.units[0].s} · ` : '') + unitDesc(h.units[0]);
-  const key = (h.flag ? 'f:' + h.flag.entered + '|' : '') + h.kind + '|' + (h.kind === 'part' ? h.tag.Tag : h.kind === 'serialmat' ? h.mat : h.units.map(u => u.s).join(','));
+  const label = h.kind === 'search' ? `“${h.q}”` : (h.flag ? '⚠ ' : '') + (h.kind === 'part' ? (isNum(h.tag.Bin) ? 'Bin ' : '') + h.tag.Bin : h.kind === 'unit' && h.units.length === 1 ? (storedAt(h.units[0]) || 'No location') : h.units.length + ' units');
+  const desc = h.kind === 'search' ? `${h.list.length} matches` : h.kind === 'part' ? h.tag.Description : (h.kind === 'unit' && h.units.length === 1 ? `SN ${h.units[0].s} · ` : '') + unitDesc(h.units[0]);
+  const key = h.kind === 'search' ? 'q|' + h.q.toUpperCase() : (h.flag ? 'f:' + h.flag.entered + '|' : '') + h.kind + '|' + (h.kind === 'part' ? h.tag.Tag : h.kind === 'serialmat' ? h.mat : h.units.map(u => u.s).join(','));
   const i = recent.findIndex(r => r.key === key); if (i >= 0) recent.splice(i, 1);
   recent.unshift({key, h, label, desc}); recent.length = Math.min(recent.length, 10);
   $('recentWrap').hidden = false;

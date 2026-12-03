@@ -65,6 +65,7 @@ Exact material numbers are always checked before the near-match rules.
 | `18000376\|1` | Reads the material # out of an older printed label |
 | A 2D label holding the material #, `Bin:`, description and, on serialized items, `Tech:` and `Serial:` | Reads the **serial #** first, then the **tech ID**, and shows where that unit is stored. If neither is in the serial file, it shows the material # with a yellow note saying the label's serial / tech ID weren't found. Labels without a serial (`18010703` / `Bin:` / description) use the material #. After a label is read, the rest of it is ignored for 1.5 seconds so it never shows up as extra scans |
 | `Serial:S17347010503410` or `Tech:100708560` | The `Serial:` / `Tech:` prefix is ignored |
+| Words from a description, e.g. `lane 8000`, `fuser`, `usb-c cable` | Every word must appear (any order, any case) in a part's description, maker or model. One match opens it; several show a list with each part's bin (or how many serialized units there are). Tap a row to open it. Only used when the entry doesn't match a material #, serial #, tech ID or equipment #, so scans are unaffected |
 | Unknown code | **NOT FOUND**, a beep, and the code is listed under **Unknown codes**. Type the material #, serial # or tech ID next to it and that code works from then on (saved in this browser) |
 
 **Recent** under the display lists the last 10 parts scanned; click one to show it again.
