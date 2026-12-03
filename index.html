@@ -388,6 +388,7 @@ function resolve(raw){
   let s = raw.replace(/[\x00-\x1f]/g, '').replace(/^\][A-Za-z]\d/, '').trim();
   const m0 = s.match(/^(\d{1,2})\s*\*\s*(.+)$/); if (m0) s = m0[2].trim();
   if (s.includes('|')) s = s.split('|')[0].trim();
+  s = s.replace(/^(Serial\s*(?:No\.?|Number|#)?|Tech\s*(?:ID|IdentNo\.?)?)\s*:\s*/i, '');   // label prefixes like "Serial:" / "Tech:"
   const FIELDS = [['s', 'Serial number'], ['tid', 'Tech ID'], ['eq', 'Equipment #']];
   // 1. Serial # / tech ID / equipment #: identical, or identical apart from upper/lower case (flagged).
   const exactUnit = id => {
@@ -434,6 +435,7 @@ function flagHtml(fl){
   const rec = fl.record, E = fl.entered, i = rec.toUpperCase().indexOf(E.toUpperCase());
   const mark = (txt, part) => { const k = txt.toUpperCase().indexOf(part.toUpperCase()); return k < 0 ? esc(txt) : esc(txt.slice(0, k)) + '<mark>' + esc(txt.slice(k, k + part.length)) + '</mark>' + esc(txt.slice(k + part.length)); };
   let msg;
+  if (fl.type === 'labelmiss') return `<div class="flag"><b>Check this match</b> This label's ${[fl.serial ? `serial # <code>${esc(fl.serial)}</code>` : '', fl.tech ? `tech ID <code>${esc(fl.tech)}</code>` : ''].filter(Boolean).join(' and ')} ${fl.serial && fl.tech ? "aren't" : "isn't"} in the loaded serial file, so this shows material <code>${esc(fl.entered)}</code> instead. The serial file may be out of date.</div>`;
   if (fl.type === 'case') msg = `Upper/lower case differs. You entered <code>${esc(E)}</code>; the ${esc(name)} on file is <code>${esc(rec)}</code>.`;
   else if (fl.type === 'extra') msg = `Your entry has extra characters. You entered <code>${mark(E, rec)}</code>; it contains the ${esc(name)} <code>${esc(rec)}</code>.`;
   else msg = fl.many ? `No exact match. <code>${esc(E)}</code> is only part of these units' IDs.`
@@ -453,7 +455,7 @@ function handle(raw){
   render(res.hit); remember(res.hit);
 }
 function render(h){
-  if (h.kind === 'part') return show(h.tag);
+  if (h.kind === 'part') return show(h.tag, h.flag);
   if (h.kind === 'unit' && h.units.length === 1) return showUnit(h.units[0], h.via, h.flag);
   return showUnits(h);
 }
@@ -462,11 +464,11 @@ function render(h){
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function zone(b){ return b === 'NO BIN' ? 'bad' : b.startsWith('TOTE') ? 'tote' : /^(C-D[MR]|C-FLOOR)/.test(b) ? 'lock' : 'bin'; }
 const isNum = b => /^\d+$/.test(b);
-function show(t){
+function show(t, flag){
   const z = zone(t.Bin), others = (BYBIN[t.Bin] || []).filter(o => o.Tag !== t.Tag);
   const ids = [`Material ${t.Tag}`, t.OnHand !== '' ? `On hand ${t.OnHand}` : ''].filter(Boolean);
-  $('answer').className = 'answer ' + z;
-  $('answer').innerHTML = `
+  $('answer').className = 'answer ' + z + (flag ? ' warn' : '');
+  $('answer').innerHTML = `${flagHtml(flag)}
     <div class="eyebrow">${z === 'bad' ? 'No bin assigned' : isNum(t.Bin) ? 'Goes in bin' : 'Goes in'}</div>
     <div class="bigbin${isNum(t.Bin) ? ' num' : ''}">${esc(t.Bin)}</div>
     <div class="binname">${esc(t.BinName || (t.Bin === 'NO BIN' ? 'Add it to layout/v175_bins.csv' : ''))}</div>
@@ -553,38 +555,73 @@ function beep(){
   } catch (e) {}
 }
 
-// A scanner types a whole barcode in a few milliseconds. Some labels hold several lines (material #, "Bin:", description),
-// and the scanner presses Enter after each line. Lines are collected until the typing pauses, then handled as one scan.
-// After a material # is read, everything else that arrives during a short cooldown is ignored (the rest of that label).
-const SCAN_GAP_MS = 150, COOLDOWN_MS = 1500, COOLDOWN_TAIL_MS = 400;
-let lines = [], flushTimer = null, coolUntil = 0;
+// A scanner types a whole barcode in a few milliseconds. 2D labels hold several lines (material #, "Bin:", description,
+// and on serialized items "Tech:" and "Serial:"), and the scanner presses Enter after each line. Lines are collected
+// until the typing pauses, then read as one scan. After a label is read, a short cooldown ignores the rest of it.
+const SCAN_GAP_MS = 150, LABEL_WAIT_MS = 500, COOLDOWN_MS = 1500, COOLDOWN_TAIL_MS = 900;
+let lines = [], flushTimer = null, coolUntil = 0, lastLabel = null;
 const inCooldown = () => Date.now() < coolUntil;
 const isMaterialNo = c => /^\d{6,}$/.test(c) && !!(TAGS[c] || SERBYMAT[c] || TAGS[c.replace(/^0+/, '')] || /^18\d{6}$/.test(c));
 function startCooldown(){ coolUntil = Date.now() + COOLDOWN_MS; }
+// Pull the serial # and tech ID out of label lines like "Serial:S18017010502364" and "Tech:100712336".
+function labelIds(got){
+  const flat = got.join('\n');
+  let serial = (flat.match(/Serial\s*(?:No\.?|Number|#)?\s*:\s*([A-Za-z0-9-]+)/i) || [])[1] || '';
+  if (serial){   // a long serial can wrap onto the next line on the printed label
+    const i = got.findIndex(l => /Serial\s*(?:No\.?|Number|#)?\s*:/i.test(l)), next = (got[i + 1] || '').trim();
+    if (/^[A-Za-z0-9-]+$/.test(next) && !SERIALS[serial.toUpperCase()] && SERIALS[(serial + next).toUpperCase()]) serial += next;
+  }
+  const tech = (flat.match(/Tech\s*(?:ID|IdentNo\.?)?\s*:\s*([A-Za-z0-9-]+)/i) || [])[1] || '';
+  return {serial, tech};
+}
 function flushScan(){
   flushTimer = null;
   const rest = $('scan').value; if (rest.trim()){ lines.push(rest); $('scan').value = ''; }
   const got = lines; lines = [];
   if (!got.length) return;
-  if (inCooldown()){ coolUntil = Math.max(coolUntil, Date.now() + COOLDOWN_TAIL_MS); return; }   // tail of the last label: ignore
-  // Shelf-label format: first line is the material #, a following line starts with "Bin:" -> use only the first number.
-  const flat = got.join('\n');
-  const m = flat.match(/^\s*(\d{6,})\s*Bin\s*:/i);
-  if (m){ startCooldown(); return handle(m[1]); }
-  const first = got[0].trim();
-  if (isMaterialNo(first)){ startCooldown(); return handle(first); }   // a material # first: ignore the rest of this scan
+  if (inCooldown()){
+    // Tail of the label just read. If it carries a serial # or tech ID the label's first part didn't, use it now.
+    const ids = labelIds(got);
+    if (lastLabel && ((ids.serial && !lastLabel.serial) || (ids.tech && !lastLabel.tech && !lastLabel.serial))){
+      lastLabel = {...lastLabel, serial: lastLabel.serial || ids.serial, tech: lastLabel.tech || ids.tech}; handleLabel(lastLabel);
+    }
+    coolUntil = Math.max(coolUntil, Date.now() + COOLDOWN_TAIL_MS); return;
+  }
+  const flat = got.join('\n'), first = got[0].trim();
+  const mat = (flat.match(/^\s*(\d{6,})/) || [])[1];
+  const isLabel = mat && /(^|\n)\s*(Bin|Tech|Serial)\b[^\n]*:/i.test(flat);
+  if (isLabel || isMaterialNo(first)){
+    lastLabel = {mat: mat || first, ...labelIds(got)};
+    startCooldown(); return handleLabel(lastLabel);
+  }
   for (const line of got) handle(line);   // anything else: each line is its own scan, as before
+}
+// A 2D label: serial # first, then tech ID, then the material #.
+function handleLabel(L){
+  if (!Object.keys(TAGS).length && !Object.keys(SERIALS).length){ showMessage('Load the inventory files first', 'Then scan again.'); $('load').hidden = false; return; }
+  for (const val of [L.serial, L.tech]){
+    if (!val) continue;
+    const r = resolve(val);
+    if (r.hit && r.hit.kind === 'unit'){ render(r.hit); remember(r.hit); return; }
+  }
+  const r = L.mat ? resolve(L.mat) : null;
+  if (r && r.hit){
+    if (L.serial || L.tech) r.hit.flag = {type: 'labelmiss', serial: L.serial, tech: L.tech, entered: L.mat, record: L.mat, label: 'Material'};
+    render(r.hit); remember(r.hit); return;
+  }
+  handle(L.serial || L.tech || L.mat);
 }
 $('scan').addEventListener('keydown', e => {
   if (e.key === 'Enter' || e.key === 'Tab'){
     e.preventDefault();
-    if (inCooldown()){ e.target.value = ''; coolUntil = Math.max(coolUntil, Date.now() + COOLDOWN_TAIL_MS); return; }
     lines.push(e.target.value); e.target.value = '';
-    clearTimeout(flushTimer); flushTimer = setTimeout(flushScan, SCAN_GAP_MS);
+    // A line that starts with a material # may be the first line of a 2D label: give the other lines time to arrive.
+    const wait = !inCooldown() && /^\s*\d{6,}\s*$/.test(lines[0]) ? LABEL_WAIT_MS : SCAN_GAP_MS;
+    clearTimeout(flushTimer); flushTimer = setTimeout(flushScan, wait);
   }
 });
 // More characters arriving after an Enter = the next line of the same barcode: wait for it.
-$('scan').addEventListener('input', () => { if (lines.length || inCooldown()){ clearTimeout(flushTimer); flushTimer = setTimeout(flushScan, SCAN_GAP_MS * 2); } });
+$('scan').addEventListener('input', () => { if (lines.length || inCooldown()){ clearTimeout(flushTimer); flushTimer = setTimeout(flushScan, lines.length && /^\s*\d{6,}\s*$/.test(lines[0]) ? LABEL_WAIT_MS : SCAN_GAP_MS * 2); } });
 $('btnFull').onclick = async () => {
   try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch (e) {}
   $('scan').focus();
