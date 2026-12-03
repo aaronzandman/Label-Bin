@@ -69,6 +69,10 @@ button.primary{background:var(--bin);border-color:var(--bin);color:var(--panel)}
 .answer.unit{background:var(--tote-soft);border-color:var(--tote)}
 .unit .bigbin{color:var(--tote)}
 .bigbin.count{font-size:clamp(56px,12vw,200px)}
+.sendback{background:var(--bad-soft);color:var(--bad);border:2px solid var(--bad);border-radius:10px;padding:12px 16px;margin:14px 0 4px;font-size:clamp(15px,1.4vw,19px);font-weight:600}
+.sendback b{display:block;font:700 clamp(22px,2.4vw,32px) var(--f-display);text-transform:uppercase;letter-spacing:.05em}
+td.sb{color:var(--bad)}
+.sbtag{font:700 12px var(--f-body);color:var(--bad);border:1px solid var(--bad);border-radius:4px;padding:0 5px;margin-left:6px;white-space:nowrap}
 .partsbins{margin-top:16px;padding:12px 14px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}
 .pb-head{font:600 13px var(--f-body);text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:8px}
 .pb-none{font-size:16px;color:var(--muted)}
@@ -160,7 +164,7 @@ input.tagin{width:100%;max-width:220px;font:500 14px var(--f-mono);padding:5px 7
 
 <script>
 const STORE_KEY = 'v175-scan-station-data';
-let TAGS = {}, SERIALS = {}, ALIAS = {}, BYBIN = {}, BINMAP = {}, LOCS = {}, UNITPARTS = {};
+let TAGS = {}, SERIALS = {}, ALIAS = {}, BYBIN = {}, BINMAP = {}, LOCS = {}, UNITPARTS = {}, SENDBACK = {};
 let RAW = {inv: null, ser: null, invFile: '', serFile: '', loadedAt: ''};
 const $ = id => document.getElementById(id);
 
@@ -192,6 +196,8 @@ async function loadLayout(){
     showErr('Could not read the layout files (layout/v175_bins.csv). Open this page from its GitHub Pages address, not by double-clicking the file.');
   }
   // Which parts bin(s) go with each serialized material (optional file).
+  // Material numbers that must be sent back instead of put away (optional file).
+  try { for (const r of await get('layout/send_back.csv')) if (r.Material) SENDBACK[r.Material.trim()] = r; } catch (e) {}
   try { for (const r of await get('layout/v175_unit_parts.csv')) UNITPARTS[r.Material] = (r.PartsBins || '').split(/[;,]/).map(x => x.trim()).filter(Boolean); } catch (e) {}
 }
 
@@ -487,7 +493,23 @@ function render(h){
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function zone(b){ return b === 'NO BIN' ? 'bad' : b.startsWith('TOTE') ? 'tote' : /^(C-D[MR]|C-FLOOR)/.test(b) ? 'lock' : 'bin'; }
 const isNum = b => /^\d+$/.test(b);
+const isSendBack = m => !!SENDBACK[m];
+function sendBackBanner(m){
+  if (!isSendBack(m)) return '';
+  const why = SENDBACK[m].Reason;
+  return `<div class="sendback"><b>Send back</b>This material is on the send-back list. Don't put it away; return it.${why ? ` Reason: ${esc(why)}` : ''}</div>`;
+}
+function showSendBack(t, flag){
+  const why = SENDBACK[t.Tag].Reason;
+  $('answer').className = 'answer bad' + (flag ? ' warn' : '');
+  $('answer').innerHTML = `${flagHtml(flag)}
+    <div class="eyebrow">Do not put away</div>
+    <div class="bigbin">SEND BACK</div>
+    <div class="binname">Return this part${why ? ` · ${esc(why)}` : ''}</div>
+    <div class="part"><div class="desc">${esc(t.Description)}</div><div class="ids">${[`Material ${t.Tag}`, t.OnHand !== '' ? `On hand ${t.OnHand}` : '', t.Bin && t.Bin !== 'NO BIN' ? `Was assigned to bin ${t.Bin}` : ''].filter(Boolean).map(esc).join(' · ')}</div></div>`;
+}
 function show(t, flag){
+  if (isSendBack(t.Tag)) return showSendBack(t, flag);
   const z = zone(t.Bin), others = (BYBIN[t.Bin] || []).filter(o => o.Tag !== t.Tag);
   const ids = [`Material ${t.Tag}`, t.OnHand !== '' ? `On hand ${t.OnHand}` : ''].filter(Boolean);
   $('answer').className = 'answer ' + z + (flag ? ' warn' : '');
@@ -516,7 +538,7 @@ function showBin(b){
   $('answer').className = 'answer bin';
   $('answer').innerHTML = `<div class="eyebrow">Bin</div><div class="bigbin num">${esc(b)}</div><div class="binname">${esc(name)}</div>
     <div class="tbl unitlist"><table><thead><tr><th>Part</th><th>Material</th><th>On hand</th></tr></thead><tbody>
-    ${parts.length ? parts.map(t => `<tr><td>${esc(t.Description)}</td><td class="m">${esc(t.Tag)}</td><td class="m">${esc(t.OnHand)}</td></tr>`).join('') : '<tr><td colspan="3">No parts in this bin in the loaded inventory.</td></tr>'}
+    ${parts.length ? parts.map(t => `<tr><td>${esc(t.Description)}${isSendBack(t.Tag) ? ' <span class="sbtag">SEND BACK</span>' : ''}</td><td class="m">${esc(t.Tag)}</td><td class="m">${esc(t.OnHand)}</td></tr>`).join('') : '<tr><td colspan="3">No parts in this bin in the loaded inventory.</td></tr>'}
     </tbody></table></div>`;
 }
 const unitDesc = u => u.d || (TAGS[u.m] ? TAGS[u.m].Description : '');
@@ -530,6 +552,7 @@ function showUnit(u, via, flag){
     <div class="eyebrow">${where ? 'Stored at' : 'Serialized unit'}${via ? ` · found by ${esc(via)}` : ''}</div>
     <div class="bigbin${where.length > 10 ? ' long' : ''}">${esc(where || 'NO LOCATION')}</div>
     ${where ? '' : '<div class="binname">No location in the serial file</div>'}
+    ${sendBackBanner(u.m)}
     <div class="part"><div class="desc">${esc(unitDesc(u))}</div></div>
     ${partsBlock(u.m)}
     <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
@@ -547,7 +570,7 @@ function showUnits(h){
     <div class="bigbin${one ? ((one.length > 10) ? ' long' : '') : ' count'}">${esc(one || units.length + ' units')}</div>
     <div class="part"><div class="desc">${esc(unitDesc(units[0]))}</div><div class="ids">Material ${esc(units[0].m)}</div></div>
     ${one ? '' : `<div class="loccounts">${counts.map(([l, n]) => `<span><b>${esc(l)}</b> × ${n}</span>`).join('')}</div>`}
-    ${[...new Set(units.map(u => u.m))].length === 1 ? partsBlock(units[0].m) : ''}
+    ${[...new Set(units.map(u => u.m))].length === 1 ? sendBackBanner(units[0].m) + partsBlock(units[0].m) : ''}
     <div class="tbl unitlist"><table><thead><tr><th>Stored at</th><th>Serial number</th><th>Tech ID</th><th>Equipment #</th></tr></thead><tbody>
     ${units.slice().sort((a, b) => byLoc(a) < byLoc(b) ? -1 : byLoc(a) > byLoc(b) ? 1 : 0).map((u, i) => `<tr data-u="${esc(u.s)}"><td class="b">${esc(storedAt(u) || '—')}</td><td class="m">${esc(u.s)}</td><td class="m">${esc(u.tid)}</td><td class="m">${esc(u.eq)}</td></tr>`).join('')}
     </tbody></table></div>`;
@@ -562,7 +585,7 @@ function showResults(h){
     <div class="binname">“${esc(h.q)}”</div>
     <div class="tbl unitlist"><table><thead><tr><th>Where</th><th>Description</th><th>Material</th><th>On hand</th></tr></thead><tbody>
     ${list.map((x, i) => x.kind === 'part'
-      ? `<tr data-i="${i}"><td class="b">${isNum(x.tag.Bin) ? 'Bin ' : ''}${esc(x.tag.Bin)}</td><td>${esc(x.tag.Description)}</td><td class="m">${esc(x.tag.Tag)}</td><td class="m">${esc(x.tag.OnHand)}</td></tr>`
+      ? `<tr data-i="${i}"><td class="b${isSendBack(x.tag.Tag) ? ' sb' : ''}">${isSendBack(x.tag.Tag) ? 'SEND BACK' : (isNum(x.tag.Bin) ? 'Bin ' : '') + esc(x.tag.Bin)}</td><td>${esc(x.tag.Description)}</td><td class="m">${esc(x.tag.Tag)}</td><td class="m">${esc(x.tag.OnHand)}</td></tr>`
       : `<tr data-i="${i}"><td class="b">Serialized</td><td>${esc(x.units[0].d || (TAGS[x.mat] || {}).Description || '')}</td><td class="m">${esc(x.mat)}</td><td class="m">${x.units.length} unit${x.units.length > 1 ? 's' : ''}</td></tr>`).join('')}
     </tbody></table></div>
     ${h.list.length > list.length ? `<div class="also">Showing the first ${list.length}. Add another word to narrow it down.</div>` : ''}`;
@@ -575,7 +598,7 @@ function showUnknown(code){
 }
 function showMessage(big, small){ $('answer').className = 'answer'; $('answer').innerHTML = `<div class="idle">${esc(big)}<small>${esc(small)}</small></div>`; }
 function remember(h){
-  const label = h.kind === 'search' ? `“${h.q}”` : (h.flag ? '⚠ ' : '') + (h.kind === 'part' ? (isNum(h.tag.Bin) ? 'Bin ' : '') + h.tag.Bin : h.kind === 'unit' && h.units.length === 1 ? (storedAt(h.units[0]) || 'No location') : h.units.length + ' units');
+  const label = h.kind === 'search' ? `“${h.q}”` : (h.flag ? '⚠ ' : '') + (h.kind === 'part' ? (isSendBack(h.tag.Tag) ? 'SEND BACK' : (isNum(h.tag.Bin) ? 'Bin ' : '') + h.tag.Bin) : h.kind === 'unit' && h.units.length === 1 ? (storedAt(h.units[0]) || 'No location') : h.units.length + ' units');
   const desc = h.kind === 'search' ? `${h.list.length} matches` : h.kind === 'part' ? h.tag.Description : (h.kind === 'unit' && h.units.length === 1 ? `SN ${h.units[0].s} · ` : '') + unitDesc(h.units[0]);
   const key = h.kind === 'search' ? 'q|' + h.q.toUpperCase() : (h.flag ? 'f:' + h.flag.entered + '|' : '') + h.kind + '|' + (h.kind === 'part' ? h.tag.Tag : h.kind === 'serialmat' ? h.mat : h.units.map(u => u.s).join(','));
   const i = recent.findIndex(r => r.key === key); if (i >= 0) recent.splice(i, 1);

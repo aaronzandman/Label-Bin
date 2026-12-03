@@ -20,6 +20,7 @@ you load new ones or click **Forget files on this computer**.
 | `index.html` | The bin finder page |
 | `layout/v175_bins.csv` | Which bin (1-50) each non-serialized material number goes in, plus maker / model / equipment group |
 | `layout/v175_locations.csv` | What each bin holds |
+| `layout/send_back.csv` | Material numbers that must be sent back instead of put away (`Material,Description,Reason`). Scanning one shows a red **SEND BACK** screen; `Reason` is optional and shown if filled in |
 | `layout/v175_unit_parts.csv` | For each serialized material, which bin(s) hold parts for that equipment (`Material,PartsBins,Description`; several bins separated by `;`, blank = no parts bin) |
 
 The page reads the two layout files from the same site, so open it from a web address (for example GitHub Pages),
