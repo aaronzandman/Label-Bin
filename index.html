@@ -69,6 +69,13 @@ button.primary{background:var(--bin);border-color:var(--bin);color:var(--panel)}
 .answer.unit{background:var(--tote-soft);border-color:var(--tote)}
 .unit .bigbin{color:var(--tote)}
 .bigbin.count{font-size:clamp(56px,12vw,200px)}
+.partsbins{margin-top:16px;padding:12px 14px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}
+.pb-head{font:600 13px var(--f-body);text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:8px}
+.pb-none{font-size:16px;color:var(--muted)}
+.pb-list{display:flex;flex-wrap:wrap;gap:10px}
+button.pb{display:flex;align-items:center;gap:12px;text-align:left;background:var(--bin-soft);border:2px solid var(--bin);border-radius:8px;padding:8px 14px}
+.pb-num{font:700 clamp(26px,3vw,40px)/1 var(--f-display);color:var(--bin);white-space:nowrap}
+.pb-name{font:600 15px/1.25 var(--f-body);color:var(--ink)} .pb-name small{display:block;font-weight:500;color:var(--muted);font-size:13px}
 .loccounts{display:flex;flex-wrap:wrap;gap:6px 8px;margin-top:12px}
 .loccounts span{font:500 15px var(--f-body);background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:3px 10px}
 .loccounts b{font-family:var(--f-display);font-size:17px}
@@ -153,7 +160,7 @@ input.tagin{width:100%;max-width:220px;font:500 14px var(--f-mono);padding:5px 7
 
 <script>
 const STORE_KEY = 'v175-scan-station-data';
-let TAGS = {}, SERIALS = {}, ALIAS = {}, BYBIN = {}, BINMAP = {}, LOCS = {};
+let TAGS = {}, SERIALS = {}, ALIAS = {}, BYBIN = {}, BINMAP = {}, LOCS = {}, UNITPARTS = {};
 let RAW = {inv: null, ser: null, invFile: '', serFile: '', loadedAt: ''};
 const $ = id => document.getElementById(id);
 
@@ -184,6 +191,8 @@ async function loadLayout(){
   } catch (e) {
     showErr('Could not read the layout files (layout/v175_bins.csv). Open this page from its GitHub Pages address, not by double-clicking the file.');
   }
+  // Which parts bin(s) go with each serialized material (optional file).
+  try { for (const r of await get('layout/v175_unit_parts.csv')) UNITPARTS[r.Material] = (r.PartsBins || '').split(/[;,]/).map(x => x.trim()).filter(Boolean); } catch (e) {}
 }
 
 
@@ -466,6 +475,25 @@ function show(t){
     ${others.length && z !== 'bad' ? `<div class="also">Also in <b>${isNum(t.Bin) ? 'bin ' : ''}${esc(t.Bin)}</b>: ${others.slice(0, 10).map(o => esc(o.Description)).join(' · ')}${others.length > 10 ? ` · +${others.length - 10} more` : ''}</div>` : ''}`;
 }
 const storedAt = u => u.loc || u.loc2 || u.fl || '';
+// "Parts for this equipment": the bin(s) holding parts for a serialized material.
+function partsBlock(mat){
+  if (!(mat in UNITPARTS)) return '';
+  const bins = UNITPARTS[mat];
+  if (!bins.length) return `<div class="partsbins"><div class="pb-head">Parts for this equipment</div><div class="pb-none">No parts bin for this equipment</div></div>`;
+  return `<div class="partsbins"><div class="pb-head">Parts for this equipment</div><div class="pb-list">${bins.map(b => {
+    const n = (BYBIN[b] || []).length, name = (LOCS[b] || {}).BinName || '';
+    return `<button class="pb" data-bin="${esc(b)}"><span class="pb-num">Bin ${esc(b)}</span><span class="pb-name">${esc(name)}<small>${n} part${n === 1 ? '' : 's'} on hand</small></span></button>`;
+  }).join('')}</div></div>`;
+}
+function wirePartsBins(){ $('answer').querySelectorAll('[data-bin]').forEach(b => b.onclick = () => { showBin(b.dataset.bin); $('scan').focus(); }); }
+function showBin(b){
+  const parts = (BYBIN[b] || []).slice().sort((x, y) => x.Description.localeCompare(y.Description)), name = (LOCS[b] || {}).BinName || '';
+  $('answer').className = 'answer bin';
+  $('answer').innerHTML = `<div class="eyebrow">Bin</div><div class="bigbin num">${esc(b)}</div><div class="binname">${esc(name)}</div>
+    <div class="tbl unitlist"><table><thead><tr><th>Part</th><th>Material</th><th>On hand</th></tr></thead><tbody>
+    ${parts.length ? parts.map(t => `<tr><td>${esc(t.Description)}</td><td class="m">${esc(t.Tag)}</td><td class="m">${esc(t.OnHand)}</td></tr>`).join('') : '<tr><td colspan="3">No parts in this bin in the loaded inventory.</td></tr>'}
+    </tbody></table></div>`;
+}
 const unitDesc = u => u.d || (TAGS[u.m] ? TAGS[u.m].Description : '');
 function showUnit(u, via, flag){
   const where = storedAt(u);
@@ -478,7 +506,9 @@ function showUnit(u, via, flag){
     <div class="bigbin${where.length > 10 ? ' long' : ''}">${esc(where || 'NO LOCATION')}</div>
     ${where ? '' : '<div class="binname">No location in the serial file</div>'}
     <div class="part"><div class="desc">${esc(unitDesc(u))}</div></div>
+    ${partsBlock(u.m)}
     <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
+  wirePartsBins();
 }
 function showUnits(h){
   const units = h.units, locs = [...new Set(units.map(u => storedAt(u) || 'No location'))];
@@ -492,9 +522,11 @@ function showUnits(h){
     <div class="bigbin${one ? ((one.length > 10) ? ' long' : '') : ' count'}">${esc(one || units.length + ' units')}</div>
     <div class="part"><div class="desc">${esc(unitDesc(units[0]))}</div><div class="ids">Material ${esc(units[0].m)}</div></div>
     ${one ? '' : `<div class="loccounts">${counts.map(([l, n]) => `<span><b>${esc(l)}</b> × ${n}</span>`).join('')}</div>`}
+    ${[...new Set(units.map(u => u.m))].length === 1 ? partsBlock(units[0].m) : ''}
     <div class="tbl unitlist"><table><thead><tr><th>Stored at</th><th>Serial number</th><th>Tech ID</th><th>Equipment #</th></tr></thead><tbody>
     ${units.slice().sort((a, b) => byLoc(a) < byLoc(b) ? -1 : byLoc(a) > byLoc(b) ? 1 : 0).map((u, i) => `<tr data-u="${esc(u.s)}"><td class="b">${esc(storedAt(u) || '—')}</td><td class="m">${esc(u.s)}</td><td class="m">${esc(u.tid)}</td><td class="m">${esc(u.eq)}</td></tr>`).join('')}
     </tbody></table></div>`;
+  wirePartsBins();
   $('answer').querySelectorAll('[data-u]').forEach(tr => tr.onclick = () => { const u = SERIALS[tr.dataset.u.toUpperCase()]; render({kind: 'unit', units: [u], via: 'Serial number'}); remember({kind: 'unit', units: [u], via: 'Serial number'}); $('scan').focus(); });
 }
 function showUnknown(code){

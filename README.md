@@ -20,6 +20,7 @@ you load new ones or click **Forget files on this computer**.
 | `index.html` | The bin finder page |
 | `layout/v175_bins.csv` | Which bin (1-50) each non-serialized material number goes in, plus maker / model / equipment group |
 | `layout/v175_locations.csv` | What each bin holds |
+| `layout/v175_unit_parts.csv` | For each serialized material, which bin(s) hold parts for that equipment (`Material,PartsBins,Description`; several bins separated by `;`, blank = no parts bin) |
 
 The page reads the two layout files from the same site, so open it from a web address (for example GitHub Pages),
 not by double-clicking `index.html`.
@@ -45,7 +46,7 @@ The page tells you which file is which by its columns, so you can pick both at o
 | Scan or type | Shows |
 |---|---|
 | `18000376` (material # of a part) | Its bin, the part, quantity on hand, and what else is in that bin |
-| `3011357356507538` (serial #) | Where that unit is stored, plus its material, tech ID, equipment #, work center and stock type |
+| `3011357356507538` (serial #) | Where that unit is stored, the bin(s) holding parts for that equipment (tap one to list its parts), plus its material, tech ID, equipment #, work center and stock type |
 | `101203635` (tech ID) | The same as scanning its serial # |
 
 Serial #, tech ID and equipment # lookups must match exactly. A few near matches are still shown, but with a yellow
