@@ -49,6 +49,7 @@ The page tells you which file is which by its columns, so you can pick both at o
 | `101203635` (tech ID) | The same as scanning its serial # |
 | `18011689` (material # of a serialized part) | Every unit of that material: a count per location and a list of units with their serial # and tech ID. Click a unit to show it on its own |
 | `18000376\|1` | Reads the material # out of an older printed label |
+| A shelf label whose barcode holds `18010703` / `Bin:` / a description | Uses only the first number (the material #) and ignores the rest. Applies only to this format: a number followed by a line starting with `Bin:` |
 | Unknown code | **NOT FOUND**, a beep, and the code is listed under **Unknown codes**. Type the material #, serial # or tech ID next to it and that code works from then on (saved in this browser) |
 
 **Recent** under the display lists the last 10 parts scanned; click one to show it again.

@@ -480,7 +480,30 @@ function beep(){
   } catch (e) {}
 }
 
-$('scan').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Tab'){ e.preventDefault(); const v = e.target.value; e.target.value = ''; handle(v); } });
+// A scanner types a whole barcode in a few milliseconds. Some labels hold several lines (material #, "Bin:", description),
+// and the scanner presses Enter after each line. So lines are collected until the typing pauses, then handled as one scan.
+const SCAN_GAP_MS = 150;
+let lines = [], flushTimer = null;
+function flushScan(){
+  flushTimer = null;
+  const rest = $('scan').value; if (rest.trim()){ lines.push(rest); $('scan').value = ''; }
+  const got = lines; lines = [];
+  if (!got.length) return;
+  // Shelf-label format: first line is the material #, a following line starts with "Bin:" -> use only the first number.
+  const flat = got.join('\n');
+  const m = flat.match(/^\s*(\d{6,})\s*Bin\s*:/i);
+  if (m) return handle(m[1]);
+  for (const line of got) handle(line);   // anything else: each line is its own scan, as before
+}
+$('scan').addEventListener('keydown', e => {
+  if (e.key === 'Enter' || e.key === 'Tab'){
+    e.preventDefault();
+    lines.push(e.target.value); e.target.value = '';
+    clearTimeout(flushTimer); flushTimer = setTimeout(flushScan, SCAN_GAP_MS);
+  }
+});
+// More characters arriving after an Enter = the next line of the same barcode: wait for it.
+$('scan').addEventListener('input', () => { if (lines.length){ clearTimeout(flushTimer); flushTimer = setTimeout(flushScan, SCAN_GAP_MS * 2); } });
 $('btnFull').onclick = async () => {
   try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch (e) {}
   $('scan').focus();
